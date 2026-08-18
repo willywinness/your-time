@@ -19,7 +19,7 @@ export function ColorPicker({
           aria-label={color}
           onClick={() => onChange(color)}
           className={cn(
-            "h-9 w-9 rounded-full transition",
+            "h-11 w-11 rounded-full transition",
             value === color ? "ring-2 ring-ink ring-offset-2 ring-offset-canvas" : "",
           )}
           style={{ backgroundColor: color }}

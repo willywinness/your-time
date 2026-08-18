@@ -8,6 +8,7 @@ import {
   formatMoney,
   formatTime,
   hourlyRateFor,
+  locationLabel,
   localDateKey,
   sessionMs,
   startOfMonth,
@@ -15,6 +16,7 @@ import {
 } from "@/lib/format";
 import { useNow, useStore } from "@/lib/store";
 import { SessionForm } from "@/components/SessionForm";
+import { DatePicker } from "@/components/DatePicker";
 import { Sheet } from "@/components/Sheet";
 import type { TimeSession } from "@/lib/types";
 
@@ -107,23 +109,21 @@ export default function HistoryPage() {
             </option>
           ))}
         </select>
-        <input
-          type="date"
+        <DatePicker
           value={from}
-          onChange={(e) => {
-            setFrom(e.target.value);
+          onChange={(value) => {
+            setFrom(value);
             setRange("All");
           }}
-          className="h-11 rounded-2xl bg-card px-3 text-sm outline-none"
+          placeholder="From"
         />
-        <input
-          type="date"
+        <DatePicker
           value={to}
-          onChange={(e) => {
-            setTo(e.target.value);
+          onChange={(value) => {
+            setTo(value);
             setRange("All");
           }}
-          className="h-11 rounded-2xl bg-card px-3 text-sm outline-none"
+          placeholder="To"
         />
       </div>
 
@@ -162,6 +162,7 @@ export default function HistoryPage() {
                         <span className="text-sm text-muted">
                           {formatTime(new Date(s.startTime))} →{" "}
                           {s.endTime ? formatTime(new Date(s.endTime)) : ""}
+                          {s.location ? ` · ${locationLabel(s.location)}` : ""}
                         </span>
                       </span>
                       <span className="text-right">

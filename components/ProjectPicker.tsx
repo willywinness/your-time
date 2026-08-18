@@ -8,19 +8,26 @@ import { ColorPicker } from "./ColorPicker";
 import { PROJECT_COLORS } from "@/lib/constants";
 
 export function ProjectPicker() {
-  const { activeProjects, selectedProject, selectProject, createProject, activeSession } =
+  const { activeProjects, selectedProject, selectProject, createProject, activeSession, user } =
     useStore();
   const [open, setOpen] = useState(false);
   const [creating, setCreating] = useState(false);
   const [name, setName] = useState("");
   const [color, setColor] = useState(PROJECT_COLORS[0]);
+  const [rate, setRate] = useState("");
 
   const disabled = !!activeSession;
 
   function create() {
     if (!name.trim()) return;
-    createProject({ name, color });
+    const parsed = Number(rate.replace(",", "."));
+    createProject({
+      name,
+      color,
+      hourlyRate: rate.trim() && Number.isFinite(parsed) ? parsed : user?.hourlyRate || null,
+    });
     setName("");
+    setRate("");
     setCreating(false);
     setOpen(false);
   }
@@ -74,6 +81,18 @@ export function ProjectPicker() {
                 className="w-full rounded-2xl bg-card px-4 py-3.5 text-lg outline-none"
               />
             </label>
+            <label className="block">
+              <span className="mb-2 block text-sm text-muted">
+                Hourly rate{user?.currency ? ` (${user.currency})` : ""}
+              </span>
+              <input
+                inputMode="decimal"
+                value={rate}
+                onChange={(e) => setRate(e.target.value)}
+                placeholder={user?.hourlyRate ? String(user.hourlyRate) : "250"}
+                className="w-full rounded-2xl bg-card px-4 py-3.5 text-lg outline-none tabular-nums"
+              />
+            </label>
             <div>
               <span className="mb-3 block text-sm text-muted">Color</span>
               <ColorPicker value={color} onChange={setColor} />
@@ -106,7 +125,10 @@ export function ProjectPicker() {
             ))}
             <button
               type="button"
-              onClick={() => setCreating(true)}
+              onClick={() => {
+                setRate(user?.hourlyRate ? String(user.hourlyRate) : "");
+                setCreating(true);
+              }}
               className="mt-3 flex h-12 items-center justify-center gap-2 rounded-full bg-card text-sm font-medium"
             >
               <Plus className="h-4 w-4" />

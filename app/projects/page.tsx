@@ -15,6 +15,7 @@ export default function ProjectsPage() {
   const [open, setOpen] = useState(false);
   const [name, setName] = useState("");
   const [color, setColor] = useState(PROJECT_COLORS[0]);
+  const [rate, setRate] = useState("");
 
   const stats = useMemo(() => {
     const map: Record<string, { ms: number; count: number }> = {};
@@ -31,8 +32,14 @@ export default function ProjectsPage() {
 
   function create() {
     if (!name.trim()) return;
-    createProject({ name, color });
+    const parsed = Number(rate.replace(",", "."));
+    createProject({
+      name,
+      color,
+      hourlyRate: rate.trim() && Number.isFinite(parsed) ? parsed : user?.hourlyRate || null,
+    });
     setName("");
+    setRate("");
     setOpen(false);
   }
 
@@ -42,7 +49,10 @@ export default function ProjectsPage() {
         <h1 className="text-3xl font-medium tracking-tight">Projects</h1>
         <button
           type="button"
-          onClick={() => setOpen(true)}
+          onClick={() => {
+            setRate(user?.hourlyRate ? String(user.hourlyRate) : "");
+            setOpen(true);
+          }}
           className="flex h-11 items-center gap-1 rounded-full bg-ink px-4 text-sm font-medium text-white"
         >
           <Plus className="h-4 w-4" />
@@ -67,6 +77,9 @@ export default function ProjectsPage() {
                 </span>
                 <span className="mt-1 block text-sm text-muted">
                   {stats[p.id]?.count ?? 0} sessions
+                  {hourlyRateFor(p, user) > 0
+                    ? ` · ${formatMoney(hourlyRateFor(p, user), user?.currency ?? "KR")}/h`
+                    : ""}
                 </span>
               </span>
               <span className="text-right">
@@ -119,6 +132,18 @@ export default function ProjectsPage() {
             className="w-full rounded-2xl bg-card px-4 py-3.5 text-lg outline-none"
           />
         </label>
+        <div className="mt-5">
+          <span className="mb-3 block text-sm text-muted">
+            Hourly rate{user?.currency ? ` (${user.currency})` : ""}
+          </span>
+          <input
+            inputMode="decimal"
+            value={rate}
+            onChange={(e) => setRate(e.target.value)}
+            placeholder="250"
+            className="w-full rounded-2xl bg-card px-4 py-3.5 text-lg outline-none tabular-nums"
+          />
+        </div>
         <div className="mt-5">
           <span className="mb-3 block text-sm text-muted">Color</span>
           <ColorPicker value={color} onChange={setColor} />

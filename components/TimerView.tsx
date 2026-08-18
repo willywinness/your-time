@@ -10,11 +10,13 @@ import {
   formatTimer,
   greeting,
   hourlyRateFor,
+  locationLabel,
   sessionMs,
   startOfDay,
   startOfWeek,
 } from "@/lib/format";
 import { ProjectPicker } from "./ProjectPicker";
+import { LocationPicker } from "./LocationPicker";
 import { Sheet } from "./Sheet";
 
 export function TimerView() {
@@ -27,6 +29,7 @@ export function TimerView() {
     sessions,
     projects,
     updateSession,
+    setLocation,
   } = useStore();
   const now = useNow(!!activeSession);
   const [noteOpen, setNoteOpen] = useState(false);
@@ -66,7 +69,7 @@ export function TimerView() {
 
   function onStart() {
     if (!selectedProject) return;
-    startTimer(selectedProject.id);
+    startTimer(selectedProject.id, user?.lastLocation || "home");
   }
 
   function onStop() {
@@ -92,6 +95,13 @@ export function TimerView() {
         <ProjectPicker />
       </div>
 
+      <div className="mt-8">
+        <LocationPicker
+          value={activeSession?.location || user?.lastLocation || "home"}
+          onChange={setLocation}
+        />
+      </div>
+
       <div className="mt-14 flex flex-1 flex-col items-center text-center">
         <p className="font-mono text-[56px] leading-none font-medium tracking-tight tabular-nums sm:text-[72px]">
           {formatTimer(elapsed)}
@@ -101,6 +111,7 @@ export function TimerView() {
             Tracking {runningProject?.name ?? "project"}
             <br />
             Started at {formatTime(new Date(activeSession.startTime))}
+            {activeSession.location ? ` · ${locationLabel(activeSession.location)}` : ""}
           </p>
         ) : (
           <p className="mt-4 h-[48px] text-muted">Ready when you are</p>

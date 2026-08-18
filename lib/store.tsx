@@ -1,7 +1,7 @@
 "use client";
 
 import { createContext, useContext, useEffect, useMemo, useState } from "react";
-import { DB_KEY, DB_KEY_V1, LOCK_MS, MAX_PIN_ATTEMPTS, PROJECT_COLORS, TRUST_KEY } from "./constants";
+import { DB_KEY, DB_KEY_V1, LOCK_MS, MAX_PIN_ATTEMPTS, PROJECT_COLORS, TRUST_KEY, migrateProjectColor, type LocationId } from "./constants";
 import { hashPin, randomSalt, verifyPin } from "./pin";
 import type { DB, Project, TimeSession, User } from "./types";
 import { sessionMs } from "./format";
@@ -36,12 +36,12 @@ function migrateV1(): DB | null {
     if (!old.user) return null;
     const id = old.user.id;
     return {
-      users: [{ ...old.user, hourlyRate: old.user.hourlyRate ?? 0, currency: old.user.currency || "KR" }],
+      users: [{ ...old.user, hourlyRate: old.user.hourlyRate ?? 0, currency: old.user.currency || "KR", lastLocation: "home" }],
       currentUserId: id,
       data: {
         [id]: {
-          projects: old.projects ?? [],
-          sessions: old.sessions ?? [],
+          projects: (old.projects ?? []).map((p) => ({ ...p, color: migrateProjectColor(p.color) })),
+          sessions: (old.sessions ?? []).map((s) => ({ ...s, location: s.location || "home" })),
         },
       },
     };
@@ -60,8 +60,23 @@ function loadDb(): DB {
         ...user,
         hourlyRate: user.hourlyRate ?? 0,
         currency: user.currency || "KR",
+        lastLocation: user.lastLocation || "home",
       }));
       parsed.data = parsed.data ?? {};
+      for (const userId of Object.keys(parsed.data)) {
+        const bucket = parsed.data[userId];
+        parsed.data[userId] = {
+          projects: (bucket.projects ?? []).map((p) => ({
+            ...p,
+            color: migrateProjectColor(p.color),
+            hourlyRate: p.hourlyRate ?? null,
+          })),
+          sessions: (bucket.sessions ?? []).map((s) => ({
+            ...s,
+            location: s.location || "home",
+          })),
+        };
+      }
       return parsed;
     }
     const migrated = migrateV1();
@@ -105,16 +120,26 @@ type Store = {
   updateName: (name: string) => void;
   updatePay: (hourlyRate: number, currency: string) => void;
   selectProject: (projectId: string) => void;
+  setLocation: (location: LocationId) => void;
   createProject: (input: { name: string; description?: string; color?: string; hourlyRate?: number | null }) => Project;
   updateProject: (
     projectId: string,
     patch: Partial<Pick<Project, "name" | "description" | "color" | "archived" | "hourlyRate">>,
   ) => void;
   deleteProject: (projectId: string) => void;
-  startTimer: (projectId?: string) => void;
+  startTimer: (projectId?: string, location?: LocationId) => void;
   stopTimer: (note?: string) => TimeSession | null;
-  addSession: (input: { projectId: string; startTime: string; endTime: string; note?: string }) => TimeSession;
-  updateSession: (sessionId: string, patch: Partial<Pick<TimeSession, "projectId" | "startTime" | "endTime" | "note">>) => void;
+  addSession: (input: {
+    projectId: string;
+    startTime: string;
+    endTime: string;
+    note?: string;
+    location?: LocationId;
+  }) => TimeSession;
+  updateSession: (
+    sessionId: string,
+    patch: Partial<Pick<TimeSession, "projectId" | "startTime" | "endTime" | "note" | "location">>,
+  ) => void;
   deleteSession: (sessionId: string) => void;
 };
 
@@ -200,6 +225,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           pinSalt: salt,
           createdAt: new Date().toISOString(),
           lastProjectId: null,
+          lastLocation: "home",
           pinAttempts: 0,
           pinLockedUntil: null,
           hourlyRate: 0,
@@ -270,6 +296,19 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         if (!user) return;
         patchCurrent({ ...user, lastProjectId: projectId });
       },
+      setLocation(location) {
+        if (!user) return;
+        const active = sessions.find((s) => !s.endTime);
+        patchCurrent(
+          { ...user, lastLocation: location },
+          {
+            projects,
+            sessions: active
+              ? sessions.map((s) => (s.id === active.id ? { ...s, location } : s))
+              : sessions,
+          },
+        );
+      },
       createProject({ name, description = "", color, hourlyRate = null }) {
         if (!user) throw new Error("Not signed in");
         const used = new Set(projects.map((p) => p.color));
@@ -310,12 +349,13 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           },
         );
       },
-      startTimer(projectId) {
+      startTimer(projectId, location) {
         if (!user) return;
         if (sessions.some((s) => !s.endTime)) return;
         const pid = projectId || selectedProject?.id;
         if (!pid) return;
         const now = new Date().toISOString();
+        const place = location || user.lastLocation || "home";
         const session: TimeSession = {
           id: id(),
           userId: user.id,
@@ -324,11 +364,12 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           endTime: null,
           duration: null,
           note: "",
+          location: place,
           createdAt: now,
           updatedAt: now,
         };
         patchCurrent(
-          { ...user, lastProjectId: pid },
+          { ...user, lastProjectId: pid, lastLocation: place },
           { projects, sessions: [session, ...sessions] },
         );
       },
@@ -350,12 +391,13 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         });
         return updated;
       },
-      addSession({ projectId, startTime, endTime, note = "" }) {
+      addSession({ projectId, startTime, endTime, note = "", location }) {
         if (!user) throw new Error("Not signed in");
         const now = new Date().toISOString();
         const duration = Math.round(
           Math.max(0, new Date(endTime).getTime() - new Date(startTime).getTime()) / 1000,
         );
+        const place = location || user.lastLocation || "home";
         const session: TimeSession = {
           id: id(),
           userId: user.id,
@@ -364,10 +406,14 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           endTime,
           duration,
           note: note.trim(),
+          location: place,
           createdAt: now,
           updatedAt: now,
         };
-        patchCurrent(user, { projects, sessions: [session, ...sessions] });
+        patchCurrent(
+          { ...user, lastLocation: place },
+          { projects, sessions: [session, ...sessions] },
+        );
         return session;
       },
       updateSession(sessionId, patch) {

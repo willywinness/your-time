@@ -1,3 +1,4 @@
+import { LOCATIONS } from "./constants";
 import type { Project, TimeSession, User } from "./types";
 
 export function pad(n: number) {
@@ -128,6 +129,10 @@ export function toDatetimeLocal(iso: string) {
 
 export function fromDatetimeLocal(value: string) {
   return new Date(value).toISOString();
+}
+
+export function locationLabel(id?: string | null) {
+  return LOCATIONS.find((item) => item.id === id)?.label ?? "";
 }
 
 export function weekdayLabels() {

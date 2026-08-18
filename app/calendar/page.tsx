@@ -10,6 +10,7 @@ import {
   formatMoney,
   formatTime,
   hourlyRateFor,
+  locationLabel,
   localDateKey,
   sessionMs,
   startOfMonth,
@@ -166,6 +167,7 @@ export default function CalendarPage() {
                   <p className="font-medium">{p?.name ?? "Project"}</p>
                   <p className="text-sm text-muted">
                     {formatTime(new Date(s.startTime))}–{s.endTime ? formatTime(new Date(s.endTime)) : ""}
+                    {s.location ? ` · ${locationLabel(s.location)}` : ""}
                     <span className="ml-3 font-medium text-ink tabular-nums">
                       {formatHoursMinutes(sessionMs(s))}
                     </span>

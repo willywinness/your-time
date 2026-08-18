@@ -9,6 +9,7 @@ import {
   formatMoney,
   formatTime,
   hourlyRateFor,
+  locationLabel,
   localDateKey,
   sessionMs,
   startOfMonth,
@@ -18,6 +19,7 @@ import { useNow, useStore } from "@/lib/store";
 import { ColorPicker } from "@/components/ColorPicker";
 import { SessionForm } from "@/components/SessionForm";
 import { Sheet } from "@/components/Sheet";
+import { PROJECT_COLORS } from "@/lib/constants";
 import type { TimeSession } from "@/lib/types";
 
 export default function ProjectDetailPage() {
@@ -31,7 +33,7 @@ export default function ProjectDetailPage() {
   const [editing, setEditing] = useState<TimeSession | null>(null);
   const [name, setName] = useState(project?.name ?? "");
   const [description, setDescription] = useState(project?.description ?? "");
-  const [color, setColor] = useState(project?.color ?? "#1A1A18");
+  const [color, setColor] = useState(project?.color ?? PROJECT_COLORS[0]);
   const [rate, setRate] = useState(project?.hourlyRate ? String(project.hourlyRate) : "");
   const [confirmDelete, setConfirmDelete] = useState(false);
 
@@ -106,7 +108,8 @@ export default function ProjectDetailPage() {
           </p>
           {hourlyRateFor(project, user) > 0 ? (
             <p className="mt-1 text-sm tabular-nums text-muted">
-              {formatMoney(totals.allPay, user?.currency ?? "KR")}
+              {formatMoney(hourlyRateFor(project, user), user?.currency ?? "KR")}/h
+              {totals.allPay > 0 ? ` · ${formatMoney(totals.allPay, user?.currency ?? "KR")}` : ""}
             </p>
           ) : null}
         </div>
@@ -169,6 +172,7 @@ export default function ProjectDetailPage() {
                       <span className="text-muted">
                         {formatTime(new Date(s.startTime))} –{" "}
                         {s.endTime ? formatTime(new Date(s.endTime)) : "now"}
+                        {s.location ? ` · ${locationLabel(s.location)}` : ""}
                       </span>
                       <span className="text-right">
                         <span className="block font-medium tabular-nums">
@@ -225,17 +229,16 @@ export default function ProjectDetailPage() {
           <ColorPicker value={color} onChange={setColor} />
         </div>
         <label className="mt-4 block">
-          <span className="mb-2 block text-sm text-muted">Hourly rate (optional)</span>
+          <span className="mb-2 block text-sm text-muted">
+            Hourly rate{user?.currency ? ` (${user.currency})` : ""}
+          </span>
           <input
             inputMode="decimal"
             value={rate}
             onChange={(e) => setRate(e.target.value)}
-            placeholder={user?.hourlyRate ? String(user.hourlyRate) : "250"}
+            placeholder="250"
             className="w-full rounded-2xl bg-card px-4 py-3 outline-none tabular-nums"
           />
-          <span className="mt-2 block text-sm text-muted">
-            Leave empty to use your default rate{user?.currency ? ` (${user.currency})` : ""}.
-          </span>
         </label>
         <button
           type="button"

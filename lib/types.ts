@@ -1,3 +1,5 @@
+import { type LocationId } from "./constants";
+
 export type User = {
   id: string;
   name: string;
@@ -5,6 +7,7 @@ export type User = {
   pinSalt: string;
   createdAt: string;
   lastProjectId: string | null;
+  lastLocation: LocationId;
   pinAttempts: number;
   pinLockedUntil: string | null;
   hourlyRate: number;
@@ -30,6 +33,7 @@ export type TimeSession = {
   endTime: string | null;
   duration: number | null;
   note: string;
+  location: LocationId;
   createdAt: string;
   updatedAt: string;
 };

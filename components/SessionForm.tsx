@@ -1,9 +1,20 @@
 "use client";
 
 import { useState } from "react";
-import { fromDatetimeLocal, toDatetimeLocal } from "@/lib/format";
+import { fromDatetimeLocal, localDateKey, pad } from "@/lib/format";
 import { useStore } from "@/lib/store";
+import type { LocationId } from "@/lib/constants";
 import type { TimeSession } from "@/lib/types";
+import { DatePicker, TimePicker } from "./DatePicker";
+import { LocationPicker } from "./LocationPicker";
+
+function split(iso: string) {
+  const d = new Date(iso);
+  return {
+    date: localDateKey(d),
+    time: `${pad(d.getHours())}:${pad(d.getMinutes())}`,
+  };
+}
 
 export function SessionForm({
   session,
@@ -14,29 +25,33 @@ export function SessionForm({
   defaultProjectId?: string;
   onDone: () => void;
 }) {
-  const { activeProjects, projects, addSession, updateSession, deleteSession } = useStore();
+  const { activeProjects, projects, addSession, updateSession, deleteSession, user } = useStore();
   const all = [...activeProjects, ...projects.filter((p) => p.archived)];
   const unique = Array.from(new Map(all.map((p) => [p.id, p])).values());
+
+  const startParts = split(session?.startTime || new Date(Date.now() - 3_600_000).toISOString());
+  const endParts = split(session?.endTime || new Date().toISOString());
 
   const [projectId, setProjectId] = useState(
     session?.projectId || defaultProjectId || unique[0]?.id || "",
   );
-  const [start, setStart] = useState(
-    toDatetimeLocal(session?.startTime || new Date(Date.now() - 3_600_000).toISOString()),
-  );
-  const [end, setEnd] = useState(
-    toDatetimeLocal(session?.endTime || new Date().toISOString()),
-  );
+  const [startDate, setStartDate] = useState(startParts.date);
+  const [startTime, setStartTime] = useState(startParts.time);
+  const [endDate, setEndDate] = useState(endParts.date);
+  const [endTime, setEndTime] = useState(endParts.time);
   const [note, setNote] = useState(session?.note ?? "");
+  const [location, setLocation] = useState<LocationId>(
+    session?.location || user?.lastLocation || "home",
+  );
 
   function save() {
-    const startTime = fromDatetimeLocal(start);
-    const endTime = fromDatetimeLocal(end);
-    if (new Date(endTime) <= new Date(startTime)) return;
+    const start = fromDatetimeLocal(`${startDate}T${startTime}`);
+    const end = fromDatetimeLocal(`${endDate}T${endTime}`);
+    if (new Date(end) <= new Date(start)) return;
     if (session) {
-      updateSession(session.id, { projectId, startTime, endTime, note });
+      updateSession(session.id, { projectId, startTime: start, endTime: end, note, location });
     } else {
-      addSession({ projectId, startTime, endTime, note });
+      addSession({ projectId, startTime: start, endTime: end, note, location });
     }
     onDone();
   }
@@ -58,24 +73,11 @@ export function SessionForm({
           ))}
         </select>
       </label>
-      <label className="block">
-        <span className="mb-2 block text-sm text-muted">Start</span>
-        <input
-          type="datetime-local"
-          value={start}
-          onChange={(e) => setStart(e.target.value)}
-          className="w-full rounded-2xl bg-card px-4 py-3 outline-none"
-        />
-      </label>
-      <label className="block">
-        <span className="mb-2 block text-sm text-muted">End</span>
-        <input
-          type="datetime-local"
-          value={end}
-          onChange={(e) => setEnd(e.target.value)}
-          className="w-full rounded-2xl bg-card px-4 py-3 outline-none"
-        />
-      </label>
+      <LocationPicker value={location} onChange={setLocation} />
+      <DatePicker label="Start date" value={startDate} onChange={setStartDate} />
+      <TimePicker label="Start time" value={startTime} onChange={setStartTime} />
+      <DatePicker label="End date" value={endDate} onChange={setEndDate} />
+      <TimePicker label="End time" value={endTime} onChange={setEndTime} />
       <label className="block">
         <span className="mb-2 block text-sm text-muted">Note</span>
         <input
