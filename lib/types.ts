@@ -35,7 +35,7 @@ export type TimeSession = {
 };
 
 export type DB = {
-  user: User | null;
-  projects: Project[];
-  sessions: TimeSession[];
+  users: User[];
+  currentUserId: string | null;
+  data: Record<string, { projects: Project[]; sessions: TimeSession[] }>;
 };

@@ -1,34 +1,80 @@
 "use client";
 
 import { createContext, useContext, useEffect, useMemo, useState } from "react";
-import { DB_KEY, LOCK_MS, MAX_PIN_ATTEMPTS, PROJECT_COLORS, TRUST_KEY } from "./constants";
+import { DB_KEY, DB_KEY_V1, LOCK_MS, MAX_PIN_ATTEMPTS, PROJECT_COLORS, TRUST_KEY } from "./constants";
 import { hashPin, randomSalt, verifyPin } from "./pin";
 import type { DB, Project, TimeSession, User } from "./types";
 import { sessionMs } from "./format";
 
-const emptyDb = (): DB => ({ user: null, projects: [], sessions: [] });
+const emptyDb = (): DB => ({ users: [], currentUserId: null, data: {} });
+
+function loadTrust(): Record<string, boolean> {
+  if (typeof window === "undefined") return {};
+  try {
+    const v2 = localStorage.getItem(TRUST_KEY);
+    if (v2) return JSON.parse(v2);
+    if (localStorage.getItem("time.trusted") === "1") return {};
+  } catch {
+    /* ignore */
+  }
+  return {};
+}
+
+function persistTrust(trust: Record<string, boolean>) {
+  localStorage.setItem(TRUST_KEY, JSON.stringify(trust));
+}
+
+function migrateV1(): DB | null {
+  const raw = localStorage.getItem(DB_KEY_V1);
+  if (!raw) return null;
+  try {
+    const old = JSON.parse(raw) as {
+      user?: User;
+      projects?: Project[];
+      sessions?: TimeSession[];
+    };
+    if (!old.user) return null;
+    const id = old.user.id;
+    return {
+      users: [{ ...old.user, hourlyRate: old.user.hourlyRate ?? 0, currency: old.user.currency || "KR" }],
+      currentUserId: id,
+      data: {
+        [id]: {
+          projects: old.projects ?? [],
+          sessions: old.sessions ?? [],
+        },
+      },
+    };
+  } catch {
+    return null;
+  }
+}
 
 function loadDb(): DB {
   if (typeof window === "undefined") return emptyDb();
   try {
     const raw = localStorage.getItem(DB_KEY);
-    if (!raw) return emptyDb();
-    const parsed = { ...emptyDb(), ...JSON.parse(raw) } as DB;
-    if (parsed.user) {
-      parsed.user = {
-        ...parsed.user,
-        hourlyRate: parsed.user.hourlyRate ?? 0,
-        currency: parsed.user.currency || "KR",
-      };
+    if (raw) {
+      const parsed = { ...emptyDb(), ...JSON.parse(raw) } as DB;
+      parsed.users = (parsed.users ?? []).map((user) => ({
+        ...user,
+        hourlyRate: user.hourlyRate ?? 0,
+        currency: user.currency || "KR",
+      }));
+      parsed.data = parsed.data ?? {};
+      return parsed;
     }
-    parsed.projects = (parsed.projects ?? []).map((p) => ({
-      ...p,
-      hourlyRate: p.hourlyRate ?? null,
-    }));
-    return parsed;
+    const migrated = migrateV1();
+    if (migrated) {
+      localStorage.setItem(DB_KEY, JSON.stringify(migrated));
+      const trust = { [migrated.currentUserId!]: localStorage.getItem("time.trusted") === "1" };
+      persistTrust(trust);
+      return migrated;
+    }
   } catch {
-    return emptyDb();
+    /* ignore */
   }
+  return emptyDb();
 }
 
 function persist(db: DB) {
@@ -43,6 +89,7 @@ type Store = {
   ready: boolean;
   unlocked: boolean;
   db: DB;
+  users: User[];
   user: User | null;
   projects: Project[];
   activeProjects: Project[];
@@ -50,8 +97,11 @@ type Store = {
   activeSession: TimeSession | null;
   selectedProject: Project | null;
   setupUser: (name: string, pin: string) => Promise<void>;
+  verifyInvite: (code: string) => Promise<{ ok: boolean; error?: string; owner?: boolean }>;
   unlock: (pin: string) => Promise<{ ok: boolean; error?: string }>;
   logout: () => void;
+  switchUser: (userId: string) => void;
+  startCreateAccount: () => void;
   updateName: (name: string) => void;
   updatePay: (hourlyRate: number, currency: string) => void;
   selectProject: (projectId: string) => void;
@@ -74,18 +124,15 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const [db, setDb] = useState<DB>(emptyDb);
   const [ready, setReady] = useState(false);
   const [unlocked, setUnlocked] = useState(false);
+  const [trust, setTrust] = useState<Record<string, boolean>>({});
 
   useEffect(() => {
     const loaded = loadDb();
+    const loadedTrust = loadTrust();
     setDb(loaded);
-    setUnlocked(localStorage.getItem(TRUST_KEY) === "1" && !!loaded.user);
+    setTrust(loadedTrust);
+    setUnlocked(Boolean(loaded.currentUserId && loadedTrust[loaded.currentUserId]));
     setReady(true);
-    const onStorage = (e: StorageEvent) => {
-      if (e.key === DB_KEY) setDb(loadDb());
-      if (e.key === TRUST_KEY) setUnlocked(localStorage.getItem(TRUST_KEY) === "1");
-    };
-    window.addEventListener("storage", onStorage);
-    return () => window.removeEventListener("storage", onStorage);
   }, []);
 
   const commit = (next: DB) => {
@@ -93,29 +140,61 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     setDb(next);
   };
 
+  const setUserTrusted = (userId: string, value: boolean) => {
+    setTrust((prev) => {
+      const next = { ...prev, [userId]: value };
+      if (!value) delete next[userId];
+      persistTrust(next);
+      return next;
+    });
+    setUnlocked(value);
+  };
+
   const value = useMemo<Store>(() => {
-    const activeSession = db.sessions.find((s) => !s.endTime) ?? null;
-    const activeProjects = db.projects.filter((p) => !p.archived);
+    const user = db.users.find((u) => u.id === db.currentUserId) ?? null;
+    const bucket = user ? db.data[user.id] ?? { projects: [], sessions: [] } : { projects: [], sessions: [] };
+    const projects = bucket.projects;
+    const sessions = bucket.sessions;
+    const activeSession = sessions.find((s) => !s.endTime) ?? null;
+    const activeProjects = projects.filter((p) => !p.archived);
     const selectedProject =
-      activeProjects.find((p) => p.id === db.user?.lastProjectId) ??
-      activeProjects[0] ??
-      null;
+      activeProjects.find((p) => p.id === user?.lastProjectId) ?? activeProjects[0] ?? null;
+
+    function patchCurrent(nextUser: User, nextBucket = bucket) {
+      commit({
+        ...db,
+        users: db.users.map((u) => (u.id === nextUser.id ? nextUser : u)),
+        currentUserId: nextUser.id,
+        data: { ...db.data, [nextUser.id]: nextBucket },
+      });
+    }
 
     return {
       ready,
       unlocked,
       db,
-      user: db.user,
-      projects: db.projects,
+      users: db.users,
+      user,
+      projects,
       activeProjects,
-      sessions: db.sessions,
+      sessions,
       activeSession,
       selectedProject,
+      async verifyInvite(code) {
+        const response = await fetch("/api/invite/verify", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ code }),
+        });
+        const json = (await response.json()) as { ok: boolean; error?: string; owner?: boolean };
+        return json;
+      },
       async setupUser(name, pin) {
         const salt = randomSalt();
         const pinHash = await hashPin(pin, salt);
-        const user: User = {
-          id: id(),
+        const userId = id();
+        const nextUser: User = {
+          id: userId,
           name: name.trim(),
           pinHash,
           pinSalt: salt,
@@ -126,12 +205,15 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           hourlyRate: 0,
           currency: "KR",
         };
-        commit({ ...db, user });
-        localStorage.setItem(TRUST_KEY, "1");
-        setUnlocked(true);
+        commit({
+          ...db,
+          users: [...db.users, nextUser],
+          currentUserId: userId,
+          data: { ...db.data, [userId]: { projects: [], sessions: [] } },
+        });
+        setUserTrusted(userId, true);
       },
       async unlock(pin) {
-        const user = db.user;
         if (!user) return { ok: false, error: "No profile found" };
         if (user.pinLockedUntil && Date.now() < new Date(user.pinLockedUntil).getTime()) {
           const mins = Math.ceil((new Date(user.pinLockedUntil).getTime() - Date.now()) / 60000);
@@ -141,13 +223,10 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         if (!ok) {
           const attempts = user.pinAttempts + 1;
           const locked = attempts >= MAX_PIN_ATTEMPTS;
-          commit({
-            ...db,
-            user: {
-              ...user,
-              pinAttempts: locked ? 0 : attempts,
-              pinLockedUntil: locked ? new Date(Date.now() + LOCK_MS).toISOString() : user.pinLockedUntil,
-            },
+          patchCurrent({
+            ...user,
+            pinAttempts: locked ? 0 : attempts,
+            pinLockedUntil: locked ? new Date(Date.now() + LOCK_MS).toISOString() : user.pinLockedUntil,
           });
           const left = MAX_PIN_ATTEMPTS - attempts;
           return {
@@ -157,41 +236,47 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
               : `Wrong PIN. ${left} ${left === 1 ? "try" : "tries"} left.`,
           };
         }
-        commit({ ...db, user: { ...user, pinAttempts: 0, pinLockedUntil: null } });
-        localStorage.setItem(TRUST_KEY, "1");
-        setUnlocked(true);
+        patchCurrent({ ...user, pinAttempts: 0, pinLockedUntil: null });
+        setUserTrusted(user.id, true);
         return { ok: true };
       },
       logout() {
-        localStorage.removeItem(TRUST_KEY);
+        if (user) setUserTrusted(user.id, false);
+        else setUnlocked(false);
+      },
+      switchUser(userId) {
+        if (user) setUserTrusted(user.id, false);
+        commit({ ...db, currentUserId: userId });
+        setUnlocked(false);
+      },
+      startCreateAccount() {
+        if (user) setUserTrusted(user.id, false);
+        commit({ ...db, currentUserId: null });
         setUnlocked(false);
       },
       updateName(name) {
-        if (!db.user) return;
-        commit({ ...db, user: { ...db.user, name: name.trim() } });
+        if (!user) return;
+        patchCurrent({ ...user, name: name.trim() });
       },
       updatePay(hourlyRate, currency) {
-        if (!db.user) return;
-        commit({
-          ...db,
-          user: {
-            ...db.user,
-            hourlyRate: Math.max(0, hourlyRate),
-            currency: currency.trim() || "KR",
-          },
+        if (!user) return;
+        patchCurrent({
+          ...user,
+          hourlyRate: Math.max(0, hourlyRate),
+          currency: currency.trim() || "KR",
         });
       },
       selectProject(projectId) {
-        if (!db.user) return;
-        commit({ ...db, user: { ...db.user, lastProjectId: projectId } });
+        if (!user) return;
+        patchCurrent({ ...user, lastProjectId: projectId });
       },
       createProject({ name, description = "", color, hourlyRate = null }) {
-        if (!db.user) throw new Error("Not signed in");
-        const used = new Set(db.projects.map((p) => p.color));
+        if (!user) throw new Error("Not signed in");
+        const used = new Set(projects.map((p) => p.color));
         const nextColor = color || PROJECT_COLORS.find((c) => !used.has(c)) || PROJECT_COLORS[0];
         const project: Project = {
           id: id(),
-          userId: db.user.id,
+          userId: user.id,
           name: name.trim(),
           description: description.trim(),
           color: nextColor,
@@ -199,41 +284,41 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           archived: false,
           hourlyRate,
         };
-        commit({
-          ...db,
-          projects: [project, ...db.projects],
-          user: { ...db.user, lastProjectId: project.id },
-        });
+        patchCurrent(
+          { ...user, lastProjectId: project.id },
+          { projects: [project, ...projects], sessions },
+        );
         return project;
       },
       updateProject(projectId, patch) {
-        commit({
-          ...db,
-          projects: db.projects.map((p) => (p.id === projectId ? { ...p, ...patch } : p)),
+        if (!user) return;
+        patchCurrent(user, {
+          projects: projects.map((p) => (p.id === projectId ? { ...p, ...patch } : p)),
+          sessions,
         });
       },
       deleteProject(projectId) {
-        commit({
-          ...db,
-          projects: db.projects.filter((p) => p.id !== projectId),
-          sessions: db.sessions.filter((s) => s.projectId !== projectId),
-          user: db.user
-            ? {
-                ...db.user,
-                lastProjectId: db.user.lastProjectId === projectId ? null : db.user.lastProjectId,
-              }
-            : db.user,
-        });
+        if (!user) return;
+        patchCurrent(
+          {
+            ...user,
+            lastProjectId: user.lastProjectId === projectId ? null : user.lastProjectId,
+          },
+          {
+            projects: projects.filter((p) => p.id !== projectId),
+            sessions: sessions.filter((s) => s.projectId !== projectId),
+          },
+        );
       },
       startTimer(projectId) {
-        if (!db.user) return;
-        if (db.sessions.some((s) => !s.endTime)) return;
+        if (!user) return;
+        if (sessions.some((s) => !s.endTime)) return;
         const pid = projectId || selectedProject?.id;
         if (!pid) return;
         const now = new Date().toISOString();
         const session: TimeSession = {
           id: id(),
-          userId: db.user.id,
+          userId: user.id,
           projectId: pid,
           startTime: now,
           endTime: null,
@@ -242,15 +327,14 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           createdAt: now,
           updatedAt: now,
         };
-        commit({
-          ...db,
-          sessions: [session, ...db.sessions],
-          user: { ...db.user, lastProjectId: pid },
-        });
+        patchCurrent(
+          { ...user, lastProjectId: pid },
+          { projects, sessions: [session, ...sessions] },
+        );
       },
       stopTimer(note = "") {
-        const active = db.sessions.find((s) => !s.endTime);
-        if (!active) return null;
+        const active = sessions.find((s) => !s.endTime);
+        if (!active || !user) return null;
         const endTime = new Date().toISOString();
         const duration = Math.round(sessionMs({ ...active, endTime }) / 1000);
         const updated: TimeSession = {
@@ -260,21 +344,21 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           note: note.trim(),
           updatedAt: endTime,
         };
-        commit({
-          ...db,
-          sessions: db.sessions.map((s) => (s.id === active.id ? updated : s)),
+        patchCurrent(user, {
+          projects,
+          sessions: sessions.map((s) => (s.id === active.id ? updated : s)),
         });
         return updated;
       },
       addSession({ projectId, startTime, endTime, note = "" }) {
-        if (!db.user) throw new Error("Not signed in");
+        if (!user) throw new Error("Not signed in");
         const now = new Date().toISOString();
         const duration = Math.round(
           Math.max(0, new Date(endTime).getTime() - new Date(startTime).getTime()) / 1000,
         );
         const session: TimeSession = {
           id: id(),
-          userId: db.user.id,
+          userId: user.id,
           projectId,
           startTime,
           endTime,
@@ -283,24 +367,27 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           createdAt: now,
           updatedAt: now,
         };
-        commit({ ...db, sessions: [session, ...db.sessions] });
+        patchCurrent(user, { projects, sessions: [session, ...sessions] });
         return session;
       },
       updateSession(sessionId, patch) {
-        commit({
-          ...db,
-          sessions: db.sessions.map((s) => {
+        if (!user) return;
+        patchCurrent(user, {
+          projects,
+          sessions: sessions.map((s) => {
             if (s.id !== sessionId) return s;
             const next = { ...s, ...patch, updatedAt: new Date().toISOString() };
-            if (next.endTime) {
-              next.duration = Math.round(sessionMs(next) / 1000);
-            }
+            if (next.endTime) next.duration = Math.round(sessionMs(next) / 1000);
             return next;
           }),
         });
       },
       deleteSession(sessionId) {
-        commit({ ...db, sessions: db.sessions.filter((s) => s.id !== sessionId) });
+        if (!user) return;
+        patchCurrent(user, {
+          projects,
+          sessions: sessions.filter((s) => s.id !== sessionId),
+        });
       },
     };
   }, [db, ready, unlocked]);

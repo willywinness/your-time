@@ -11,5 +11,6 @@ export const PROJECT_COLORS = [
 
 export const MAX_PIN_ATTEMPTS = 5;
 export const LOCK_MS = 15 * 60 * 1000;
-export const DB_KEY = "time.db.v1";
-export const TRUST_KEY = "time.trusted";
+export const DB_KEY = "time.db.v2";
+export const DB_KEY_V1 = "time.db.v1";
+export const TRUST_KEY = "time.trusted.v2";
