@@ -37,13 +37,16 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const running = activeSession
     ? projects.find((p) => p.id === activeSession.projectId)
     : null;
+  const desktopNav = user?.isOwner
+    ? [...desktop, { href: "/admin", label: "Admin", icon: MoreHorizontal }]
+    : desktop;
 
   return (
     <div className="flex min-h-dvh bg-canvas">
       <aside className="sticky top-0 hidden h-dvh w-56 shrink-0 flex-col border-r border-line px-5 py-8 md:flex">
         <Logo withName />
         <nav className="mt-12 flex flex-1 flex-col gap-1">
-          {desktop.map((item) => (
+          {desktopNav.map((item) => (
             <Link
               key={item.href}
               href={item.href}

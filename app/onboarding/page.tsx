@@ -45,8 +45,15 @@ export default function OnboardingPage() {
         return;
       }
       setBusy(true);
-      await setupUser(name, value);
-      router.replace("/");
+      setError(null);
+      try {
+        await setupUser(name, value);
+        router.replace("/");
+      } catch (err) {
+        setBusy(false);
+        setError(err instanceof Error ? err.message : "Could not create account.");
+        setStep(0);
+      }
     },
     [pin, name, setupUser, router],
   );
@@ -59,7 +66,7 @@ export default function OnboardingPage() {
         <div className="mt-16 w-full">
           <h1 className="text-3xl font-medium tracking-tight">Enter your invite</h1>
           <p className="mt-3 text-muted">
-            your time is invite-only. Use the code you were given to create your own account.
+            Use the code you were given to create your own account. After that you’ll unlock with a PIN.
           </p>
           <input
             autoFocus
@@ -79,6 +86,9 @@ export default function OnboardingPage() {
             className="mt-10 h-14 w-full rounded-full bg-ink text-base font-medium text-white disabled:opacity-30"
           >
             {busy ? "Checking…" : "Continue"}
+          </button>
+          <button type="button" onClick={() => router.replace("/welcome")} className="mt-6 w-full text-sm text-muted">
+            Back
           </button>
           <p className="mt-6 text-center text-sm text-muted">
             Setting this up yourself? Paste your owner key in the same field.

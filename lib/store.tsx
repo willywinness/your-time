@@ -36,7 +36,7 @@ function migrateV1(): DB | null {
     if (!old.user) return null;
     const id = old.user.id;
     return {
-      users: [{ ...old.user, hourlyRate: old.user.hourlyRate ?? 0, currency: old.user.currency || "KR", lastLocation: "home" }],
+      users: [{ ...old.user, hourlyRate: old.user.hourlyRate ?? 0, currency: old.user.currency || "KR", lastLocation: "home", isOwner: Boolean(old.user.isOwner) }],
       currentUserId: id,
       data: {
         [id]: {
@@ -61,6 +61,7 @@ function loadDb(): DB {
         hourlyRate: user.hourlyRate ?? 0,
         currency: user.currency || "KR",
         lastLocation: user.lastLocation || "home",
+        isOwner: Boolean(user.isOwner),
       }));
       parsed.data = parsed.data ?? {};
       for (const userId of Object.keys(parsed.data)) {
@@ -117,6 +118,8 @@ type Store = {
   logout: () => void;
   switchUser: (userId: string) => void;
   startCreateAccount: () => void;
+  markOwner: () => void;
+  removeUser: (userId: string) => void;
   updateName: (name: string) => void;
   updatePay: (hourlyRate: number, currency: string) => void;
   selectProject: (projectId: string) => void;
@@ -158,6 +161,39 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     setTrust(loadedTrust);
     setUnlocked(Boolean(loaded.currentUserId && loadedTrust[loaded.currentUserId]));
     setReady(true);
+
+    let cancelled = false;
+    (async () => {
+      let next = loaded;
+      let trustNext = loadedTrust;
+      for (const account of loaded.users) {
+        try {
+          const response = await fetch(`/api/accounts/check?id=${encodeURIComponent(account.id)}`);
+          const json = (await response.json()) as { ok?: boolean; active?: boolean };
+          if (!json.ok || json.active !== false) continue;
+          next = {
+            ...next,
+            users: next.users.filter((item) => item.id !== account.id),
+            currentUserId: next.currentUserId === account.id ? next.users.find((item) => item.id !== account.id)?.id ?? null : next.currentUserId,
+            data: Object.fromEntries(Object.entries(next.data).filter(([key]) => key !== account.id)),
+          };
+          const { [account.id]: _dropped, ...rest } = trustNext;
+          trustNext = rest;
+        } catch {
+          /* ignore */
+        }
+      }
+      if (cancelled || next === loaded) return;
+      persist(next);
+      persistTrust(trustNext);
+      setDb(next);
+      setTrust(trustNext);
+      setUnlocked(Boolean(next.currentUserId && trustNext[next.currentUserId]));
+    })();
+
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   const commit = (next: DB) => {
@@ -194,6 +230,24 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       });
     }
 
+    function dropUser(userId: string) {
+      const remaining = db.users.filter((item) => item.id !== userId);
+      const { [userId]: _removed, ...rest } = db.data;
+      commit({
+        ...db,
+        users: remaining,
+        currentUserId: db.currentUserId === userId ? remaining[0]?.id ?? null : db.currentUserId,
+        data: rest,
+      });
+      setTrust((prev) => {
+        const next = { ...prev };
+        delete next[userId];
+        persistTrust(next);
+        return next;
+      });
+      if (db.currentUserId === userId) setUnlocked(false);
+    }
+
     return {
       ready,
       unlocked,
@@ -218,6 +272,19 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         const salt = randomSalt();
         const pinHash = await hashPin(pin, salt);
         const userId = id();
+        const response = await fetch("/api/accounts", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ id: userId, name: name.trim() }),
+        });
+        const json = (await response.json()) as {
+          ok: boolean;
+          error?: string;
+          account?: { role?: "owner" | "member" };
+        };
+        if (!response.ok || !json.ok) {
+          throw new Error(json.error ?? "Could not create account.");
+        }
         const nextUser: User = {
           id: userId,
           name: name.trim(),
@@ -230,6 +297,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           pinLockedUntil: null,
           hourlyRate: 0,
           currency: "KR",
+          isOwner: json.account?.role === "owner",
         };
         commit({
           ...db,
@@ -262,6 +330,16 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
               : `Wrong PIN. ${left} ${left === 1 ? "try" : "tries"} left.`,
           };
         }
+        try {
+          const response = await fetch(`/api/accounts/check?id=${encodeURIComponent(user.id)}`);
+          const json = (await response.json()) as { ok?: boolean; active?: boolean };
+          if (json.ok && json.active === false) {
+            dropUser(user.id);
+            return { ok: false, error: "This account was removed." };
+          }
+        } catch {
+          /* still allow local unlock if the check is unreachable */
+        }
         patchCurrent({ ...user, pinAttempts: 0, pinLockedUntil: null });
         setUserTrusted(user.id, true);
         return { ok: true };
@@ -279,6 +357,13 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         if (user) setUserTrusted(user.id, false);
         commit({ ...db, currentUserId: null });
         setUnlocked(false);
+      },
+      markOwner() {
+        if (!user || user.isOwner) return;
+        patchCurrent({ ...user, isOwner: true });
+      },
+      removeUser(userId) {
+        dropUser(userId);
       },
       updateName(name) {
         if (!user) return;

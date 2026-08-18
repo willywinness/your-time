@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { verifyAdminKey, verifyInviteCode } from "@/lib/invite";
-import { ADMIN_COOKIE, adminCookieOptions, signAdminToken } from "@/lib/admin";
+import { ADMIN_COOKIE, adminCookieOptions, INVITE_COOKIE, inviteCookieOptions, signAdminToken, signInviteToken } from "@/lib/admin";
 import { rateLimit } from "@/lib/rate-limit";
 
 export async function POST(request: NextRequest) {
@@ -21,8 +21,10 @@ export async function POST(request: NextRequest) {
 
   if (verifyAdminKey(candidate)) {
     const token = await signAdminToken();
+    const invite = await signInviteToken(true);
     const response = NextResponse.json({ ok: true, owner: true });
     response.cookies.set(ADMIN_COOKIE, token, adminCookieOptions());
+    response.cookies.set(INVITE_COOKIE, invite, inviteCookieOptions());
     return response;
   }
 
@@ -30,5 +32,8 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ ok: false, error: "That invite code isn’t valid." }, { status: 401 });
   }
 
-  return NextResponse.json({ ok: true, owner: false });
+  const invite = await signInviteToken(false);
+  const response = NextResponse.json({ ok: true, owner: false });
+  response.cookies.set(INVITE_COOKIE, invite, inviteCookieOptions());
+  return response;
 }

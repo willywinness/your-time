@@ -12,6 +12,7 @@ export type User = {
   pinLockedUntil: string | null;
   hourlyRate: number;
   currency: string;
+  isOwner: boolean;
 };
 
 export type Project = {

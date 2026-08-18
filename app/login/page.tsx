@@ -29,24 +29,46 @@ export default function LoginPage() {
     [unlock, router],
   );
 
+  if (users.length === 0) {
+    return (
+      <div className="mx-auto flex min-h-dvh w-full max-w-sm flex-col items-center px-6 py-16">
+        <p className="text-[13px] font-medium tracking-[0.22em]">YT</p>
+        <h1 className="mt-16 text-center text-3xl font-medium tracking-tight">No account on this device</h1>
+        <p className="mt-3 text-center text-muted">
+          A PIN only works after an account has been created here. Use an invite to start.
+        </p>
+        <button
+          type="button"
+          onClick={() => router.replace("/onboarding")}
+          className="mt-10 h-14 w-full rounded-full bg-ink text-base font-medium text-white"
+        >
+          I have an invite code
+        </button>
+        <button type="button" onClick={() => router.replace("/welcome")} className="mt-6 text-sm text-muted">
+          Back
+        </button>
+      </div>
+    );
+  }
+
   if (picking || !user) {
     return (
       <div className="mx-auto flex min-h-dvh w-full max-w-sm flex-col items-center px-6 py-16">
         <p className="text-[13px] font-medium tracking-[0.22em]">YT</p>
         <h1 className="mt-16 text-center text-3xl font-medium tracking-tight">Who’s using this?</h1>
         <div className="mt-10 flex w-full flex-col gap-2">
-          {users.map((u) => (
+          {users.map((account) => (
             <button
-              key={u.id}
+              key={account.id}
               type="button"
               onClick={() => {
-                switchUser(u.id);
+                switchUser(account.id);
                 setPicking(false);
                 setError(null);
               }}
               className="h-14 rounded-full bg-card text-base font-medium"
             >
-              {u.name}
+              {account.name}
             </button>
           ))}
         </div>
@@ -59,6 +81,9 @@ export default function LoginPage() {
           className="mt-8 text-sm text-muted"
         >
           Create a new account with an invite
+        </button>
+        <button type="button" onClick={() => router.replace("/welcome")} className="mt-4 text-sm text-muted">
+          Back
         </button>
       </div>
     );
@@ -75,6 +100,9 @@ export default function LoginPage() {
       {error ? <p className="mt-6 text-center text-sm text-muted">{error}</p> : null}
       <button type="button" onClick={() => setPicking(true)} className="mt-10 text-sm text-muted">
         Not you? Switch account
+      </button>
+      <button type="button" onClick={() => router.replace("/welcome")} className="mt-4 text-sm text-muted">
+        Back
       </button>
     </div>
   );

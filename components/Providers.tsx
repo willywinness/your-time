@@ -5,7 +5,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { StoreProvider, useStore } from "@/lib/store";
 import { AppShell } from "./AppShell";
 
-const AUTH_ROUTES = new Set(["/login", "/onboarding"]);
+const AUTH_ROUTES = new Set(["/welcome", "/login", "/onboarding"]);
 
 function Gate({ children }: { children: React.ReactNode }) {
   const { ready, user, unlocked } = useStore();
@@ -14,17 +14,19 @@ function Gate({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     if (!ready) return;
-    if (!user && pathname !== "/onboarding") router.replace("/onboarding");
-    else if (user && !unlocked && pathname !== "/login") router.replace("/login");
-    else if (user && unlocked && AUTH_ROUTES.has(pathname)) router.replace("/");
+    if (unlocked && AUTH_ROUTES.has(pathname)) router.replace("/");
+    else if (!unlocked && !AUTH_ROUTES.has(pathname)) {
+      router.replace(user ? "/login" : "/welcome");
+    }
   }, [ready, user, unlocked, pathname, router]);
 
   if (!ready) {
     return <div className="min-h-dvh bg-canvas" />;
   }
 
-  if (!user && pathname !== "/onboarding") return <div className="min-h-dvh bg-canvas" />;
-  if (user && !unlocked && pathname !== "/login") return <div className="min-h-dvh bg-canvas" />;
+  if (!unlocked && !AUTH_ROUTES.has(pathname)) {
+    return <div className="min-h-dvh bg-canvas" />;
+  }
 
   if (AUTH_ROUTES.has(pathname)) return <>{children}</>;
   return <AppShell>{children}</AppShell>;
